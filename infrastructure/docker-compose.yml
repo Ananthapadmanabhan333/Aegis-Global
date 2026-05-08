@@ -1,0 +1,74 @@
+version: '3.8'
+
+services:
+  # API Backend
+  aegis-api:
+    build: 
+      context: ../backend
+      dockerfile: Dockerfile
+    image: aegis-global-api:latest
+    ports:
+      - "8000:8000"
+    environment:
+      - POSTGRES_URL=postgresql://aegis_user:securepassword@aegis-db:5432/aegis_db
+      - REDIS_URL=redis://aegis-redis:6379/0
+      - KAFKA_BROKER=aegis-kafka:9092
+    depends_on:
+      - aegis-db
+      - aegis-redis
+      - aegis-kafka
+    restart: always
+
+  # Alert Worker (Celery/Faust)
+  aegis-alert-worker:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    command: ["celery", "-A", "app.worker", "worker", "-l", "info", "--concurrency=4"]
+    environment:
+      - POSTGRES_URL=postgresql://aegis_user:securepassword@aegis-db:5432/aegis_db
+      - REDIS_URL=redis://aegis-redis:6379/0
+    depends_on:
+      - aegis-db
+      - aegis-redis
+
+  # PostGIS Database
+  aegis-db:
+    image: postgis/postgis:15-3.3
+    environment:
+      - POSTGRES_USER=aegis_user
+      - POSTGRES_PASSWORD=securepassword
+      - POSTGRES_DB=aegis_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - aegis-db-data:/var/lib/postgresql/data
+
+  # Caching Layer
+  aegis-redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+
+  # Event Broker (Zookeeper & Kafka)
+  aegis-zookeeper:
+    image: confluentinc/cp-zookeeper:7.3.2
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+
+  aegis-kafka:
+    image: confluentinc/cp-kafka:7.3.2
+    depends_on:
+      - aegis-zookeeper
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: aegis-zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://aegis-kafka:9092
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+
+volumes:
+  aegis-db-data:
